@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Banknote,
   CalendarClock,
+  HardHat,
   LayoutDashboard,
   type LucideIcon,
   UserCog,
@@ -28,6 +29,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/siniflar", label: "Sınıflar", icon: CalendarClock },
   { href: "/aidatlar", label: "Aidatlar", icon: Wallet },
   { href: "/maaslar", label: "Maaşlar", icon: Banknote },
+  { href: "/kur-kaldir", label: "Kur-Kaldır", icon: HardHat },
 ];
 
 export default function AppShell({ children }: { children: ReactNode }) {

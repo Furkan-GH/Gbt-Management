@@ -12,7 +12,11 @@ import {
 import { createClient } from "@/utils/supabase/client";
 import type {
   AidatOdemesi,
+  DersGrubu,
   DersSaati,
+  Donem,
+  Gorevli,
+  GorevliGunu,
   Gun,
   Ogrenci,
   Ogretmen,
@@ -21,11 +25,14 @@ import type {
 } from "./types";
 
 type AppData = {
+  donemler: Donem[]; // başlangıca göre sıralı; sonuncusu aktif dönem
   ogretmenler: Ogretmen[];
   siniflar: Sinif[];
   ogrenciler: Ogrenci[];
   aidatOdemeleri: AidatOdemesi[];
   personelOdemeleri: PersonelOdemesi[];
+  gorevliler: Gorevli[];
+  gorevliGunleri: GorevliGunu[];
 };
 
 type AppDataContextValue = AppData & {
@@ -33,6 +40,9 @@ type AppDataContextValue = AppData & {
   hata: string | null;
   hatayiKapat: () => void;
   yenile: () => Promise<void>;
+  // Kayıt dönemi
+  donemEkle: (veri: Omit<Donem, "id">) => void;
+  donemGuncelle: (id: string, veri: Partial<Omit<Donem, "id">>) => void;
   // Öğretmen
   ogretmenEkle: (veri: Omit<Ogretmen, "id">) => void;
   ogretmenGuncelle: (id: string, veri: Partial<Omit<Ogretmen, "id">>) => void;
@@ -54,14 +64,26 @@ type AppDataContextValue = AppData & {
   // Personel ödemeleri
   personelOdemesiEkle: (veri: Omit<PersonelOdemesi, "id">) => void;
   personelOdemesiSil: (id: string) => void;
+  // Kur-kaldır görevlileri
+  gorevliEkle: (veri: Omit<Gorevli, "id">) => void;
+  gorevliGuncelle: (id: string, veri: Partial<Omit<Gorevli, "id">>) => void;
+  gorevliSil: (id: string) => void;
+  gorevliGunuEkle: (gorevliId: string, tarih: string, yovmiye: number) => void;
+  gorevliGunuGuncelle: (id: string, veri: Partial<Pick<GorevliGunu, "yovmiye">>) => void;
+  gorevliGunuSil: (id: string) => void;
+  // Verilen günleri ödendi (odemeTarihi dolu) ya da ödenmedi (null) yapar.
+  gorevliGunleriOde: (ids: string[], odemeTarihi: string | null) => void;
 };
 
 const BOS_VERI: AppData = {
+  donemler: [],
   ogretmenler: [],
   siniflar: [],
   ogrenciler: [],
   aidatOdemeleri: [],
   personelOdemeleri: [],
+  gorevliler: [],
+  gorevliGunleri: [],
 };
 
 // ---- Supabase satırları <-> uygulama tipleri ----
@@ -90,7 +112,11 @@ type StudentRow = {
   parent_phone: string | null;
   birth_date: string | null;
   class_id: string | null;
-  monthly_fee: number;
+  lesson_group: DersGrubu | null;
+  weekly_days: 1 | 2;
+  single_day: Gun | null;
+  first_lesson_date: string | null;
+  fee_override: number | null;
   is_active: boolean;
   created_at: string;
 };
@@ -133,7 +159,11 @@ const ogrenciSatiri = (r: StudentRow): Ogrenci => ({
   veliTelefon: r.parent_phone ?? "",
   dogumTarihi: r.birth_date ?? "",
   sinifId: r.class_id,
-  aidatTutari: Number(r.monthly_fee),
+  dersGrubu: r.lesson_group,
+  haftalikGun: r.weekly_days,
+  tekGun: r.single_day,
+  ilkDersTarihi: r.first_lesson_date ?? "",
+  ozelAidat: r.fee_override === null ? null : Number(r.fee_override),
   durum: r.is_active ? "aktif" : "pasif",
   kayitTarihi: r.created_at.slice(0, 10),
 });
@@ -141,7 +171,7 @@ const ogrenciSatiri = (r: StudentRow): Ogrenci => ({
 const aidatSatiri = (r: PaymentRow & { student_id: string }): AidatOdemesi => ({
   id: r.id,
   ogrenciId: r.student_id,
-  ay: r.period,
+  donemId: r.period,
   tutar: Number(r.amount),
   odemeTarihi: r.paid_at,
   not: r.note,
@@ -155,6 +185,47 @@ const personelOdemeSatiri = (r: PaymentRow & { staff_id: string }): PersonelOdem
   odemeTarihi: r.paid_at,
   not: r.note,
 });
+
+type SetupWorkerRow = {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  daily_wage: number;
+  is_active: boolean;
+};
+
+type SetupShiftRow = {
+  id: string;
+  worker_id: string;
+  work_date: string;
+  wage: number;
+  paid_at: string | null;
+};
+
+const gorevliSatiri = (r: SetupWorkerRow): Gorevli => ({
+  id: r.id,
+  adSoyad: r.full_name,
+  telefon: r.phone ?? "",
+  yovmiye: Number(r.daily_wage),
+  durum: r.is_active ? "aktif" : "pasif",
+});
+
+const gorevliGunuSatiri = (r: SetupShiftRow): GorevliGunu => ({
+  id: r.id,
+  gorevliId: r.worker_id,
+  tarih: r.work_date,
+  yovmiye: Number(r.wage),
+  odemeTarihi: r.paid_at,
+});
+
+function gorevliKolonlari(v: Partial<Omit<Gorevli, "id">>) {
+  const k: Record<string, unknown> = {};
+  if (v.adSoyad !== undefined) k.full_name = v.adSoyad;
+  if (v.telefon !== undefined) k.phone = v.telefon;
+  if (v.yovmiye !== undefined) k.daily_wage = v.yovmiye;
+  if (v.durum !== undefined) k.is_active = v.durum === "aktif";
+  return k;
+}
 
 function ogretmenKolonlari(v: Partial<Omit<Ogretmen, "id">>) {
   const k: Record<string, unknown> = {};
@@ -181,7 +252,11 @@ function ogrenciKolonlari(v: Partial<Omit<Ogrenci, "id" | "kayitTarihi">>) {
   if (v.veliTelefon !== undefined) k.parent_phone = v.veliTelefon;
   if (v.dogumTarihi !== undefined) k.birth_date = v.dogumTarihi || null;
   if (v.sinifId !== undefined) k.class_id = v.sinifId;
-  if (v.aidatTutari !== undefined) k.monthly_fee = v.aidatTutari;
+  if (v.dersGrubu !== undefined) k.lesson_group = v.dersGrubu;
+  if (v.haftalikGun !== undefined) k.weekly_days = v.haftalikGun;
+  if (v.tekGun !== undefined) k.single_day = v.tekGun;
+  if (v.ilkDersTarihi !== undefined) k.first_lesson_date = v.ilkDersTarihi || null;
+  if (v.ozelAidat !== undefined) k.fee_override = v.ozelAidat;
   if (v.durum !== undefined) k.is_active = v.durum === "aktif";
   return k;
 }
@@ -199,7 +274,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [hata, setHata] = useState<string | null>(null);
 
   const yenile = useCallback(async () => {
-    const [staff, classes, students, fees, staffPays] = await Promise.all([
+    const [periods, staff, classes, students, fees, staffPays, workers, shifts] = await Promise.all([
+      supabase.from("fee_periods").select("id, start_date, fee").order("start_date"),
       supabase.from("staff").select("id, full_name, phone, branch, is_active").order("full_name"),
       supabase
         .from("classes")
@@ -207,13 +283,17 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         .order("name"),
       supabase
         .from("students")
-        .select("id, full_name, phone, parent_phone, birth_date, class_id, monthly_fee, is_active, created_at")
+        .select(
+          "id, full_name, phone, parent_phone, birth_date, class_id, lesson_group, weekly_days, single_day, first_lesson_date, fee_override, is_active, created_at"
+        )
         .order("full_name"),
       supabase.from("fee_payments").select("id, student_id, amount, period, paid_at, note").order("paid_at"),
       supabase.from("staff_payments").select("id, staff_id, amount, period, paid_at, note").order("paid_at"),
+      supabase.from("setup_workers").select("id, full_name, phone, daily_wage, is_active").order("full_name"),
+      supabase.from("setup_shifts").select("id, worker_id, work_date, wage, paid_at").order("work_date"),
     ]);
 
-    const ilkHata = [staff, classes, students, fees, staffPays].find((r) => r.error)?.error;
+    const ilkHata = [periods, staff, classes, students, fees, staffPays, workers, shifts].find((r) => r.error)?.error;
     if (ilkHata) {
       setHata(`Veriler yüklenemedi: ${ilkHata.message}`);
       setYukleniyor(false);
@@ -221,6 +301,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     }
 
     setData({
+      donemler: (periods.data as { id: string; start_date: string; fee: number }[]).map((r) => ({
+        id: r.id,
+        baslangic: r.start_date,
+        ucret: Number(r.fee),
+      })),
       ogretmenler: (staff.data as StaffRow[]).map(ogretmenSatiri),
       siniflar: (classes.data as ClassRow[]).map(sinifSatiri),
       ogrenciler: (students.data as StudentRow[]).map(ogrenciSatiri),
@@ -228,6 +313,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       personelOdemeleri: (staffPays.data as (PaymentRow & { staff_id: string })[]).map(
         personelOdemeSatiri
       ),
+      gorevliler: (workers.data as SetupWorkerRow[]).map(gorevliSatiri),
+      gorevliGunleri: (shifts.data as SetupShiftRow[]).map(gorevliGunuSatiri),
     });
     setYukleniyor(false);
   }, [supabase]);
@@ -264,6 +351,40 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       hata,
       hatayiKapat: () => setHata(null),
       yenile,
+
+      donemEkle: (veri) => {
+        const id = crypto.randomUUID();
+        uygula(
+          (d) => ({
+            ...d,
+            donemler: [...d.donemler, { ...veri, id }].sort((a, b) =>
+              a.baslangic.localeCompare(b.baslangic)
+            ),
+          }),
+          [() =>
+            supabase.from("fee_periods").insert({ id, start_date: veri.baslangic, fee: veri.ucret })
+          ]
+        );
+      },
+
+      donemGuncelle: (id, veri) =>
+        uygula(
+          (d) => ({
+            ...d,
+            donemler: d.donemler
+              .map((x) => (x.id === id ? { ...x, ...veri } : x))
+              .sort((a, b) => a.baslangic.localeCompare(b.baslangic)),
+          }),
+          [() =>
+            supabase
+              .from("fee_periods")
+              .update({
+                ...(veri.baslangic !== undefined && { start_date: veri.baslangic }),
+                ...(veri.ucret !== undefined && { fee: veri.ucret }),
+              })
+              .eq("id", id)
+          ]
+        ),
 
       ogretmenEkle: (veri) => {
         const id = crypto.randomUUID();
@@ -408,7 +529,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
           [() =>
             supabase
               .from("fee_payments")
-              .insert({ id, student_id: veri.ogrenciId, ...odemeKolonlari(veri) })
+              .insert({
+                id,
+                student_id: veri.ogrenciId,
+                ...odemeKolonlari({ ...veri, ay: veri.donemId }),
+              })
           ]
         );
       },
@@ -435,6 +560,75 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         uygula(
           (d) => ({ ...d, personelOdemeleri: d.personelOdemeleri.filter((o) => o.id !== id) }),
           [() => supabase.from("staff_payments").delete().eq("id", id)]
+        ),
+
+      gorevliEkle: (veri) => {
+        const id = crypto.randomUUID();
+        uygula(
+          (d) => ({ ...d, gorevliler: [...d.gorevliler, { ...veri, id }] }),
+          [() => supabase.from("setup_workers").insert({ id, ...gorevliKolonlari(veri) })]
+        );
+      },
+
+      gorevliGuncelle: (id, veri) =>
+        uygula(
+          (d) => ({
+            ...d,
+            gorevliler: d.gorevliler.map((g) => (g.id === id ? { ...g, ...veri } : g)),
+          }),
+          [() => supabase.from("setup_workers").update(gorevliKolonlari(veri)).eq("id", id)]
+        ),
+
+      // Görevlinin günleri veritabanında (on delete cascade) silinir.
+      gorevliSil: (id) =>
+        uygula(
+          (d) => ({
+            ...d,
+            gorevliler: d.gorevliler.filter((g) => g.id !== id),
+            gorevliGunleri: d.gorevliGunleri.filter((g) => g.gorevliId !== id),
+          }),
+          [() => supabase.from("setup_workers").delete().eq("id", id)]
+        ),
+
+      gorevliGunuEkle: (gorevliId, tarih, yovmiye) => {
+        const id = crypto.randomUUID();
+        uygula(
+          (d) => ({
+            ...d,
+            gorevliGunleri: [...d.gorevliGunleri, { id, gorevliId, tarih, yovmiye, odemeTarihi: null }],
+          }),
+          [() =>
+            supabase
+              .from("setup_shifts")
+              .insert({ id, worker_id: gorevliId, work_date: tarih, wage: yovmiye })
+          ]
+        );
+      },
+
+      gorevliGunuGuncelle: (id, veri) =>
+        uygula(
+          (d) => ({
+            ...d,
+            gorevliGunleri: d.gorevliGunleri.map((g) => (g.id === id ? { ...g, ...veri } : g)),
+          }),
+          [() => supabase.from("setup_shifts").update({ wage: veri.yovmiye }).eq("id", id)]
+        ),
+
+      gorevliGunuSil: (id) =>
+        uygula(
+          (d) => ({ ...d, gorevliGunleri: d.gorevliGunleri.filter((g) => g.id !== id) }),
+          [() => supabase.from("setup_shifts").delete().eq("id", id)]
+        ),
+
+      gorevliGunleriOde: (ids, odemeTarihi) =>
+        uygula(
+          (d) => ({
+            ...d,
+            gorevliGunleri: d.gorevliGunleri.map((g) =>
+              ids.includes(g.id) ? { ...g, odemeTarihi } : g
+            ),
+          }),
+          [() => supabase.from("setup_shifts").update({ paid_at: odemeTarihi }).in("id", ids)]
         ),
     };
   }, [data, yukleniyor, hata, yenile, uygula, supabase]);

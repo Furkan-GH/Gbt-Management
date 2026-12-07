@@ -1,4 +1,4 @@
-import type { AidatDurumu, AidatOdemesi, AylikAidat, Ogrenci } from "./types";
+import type { AidatDurumu } from "./types";
 
 export const AY_ADLARI = [
   "Ocak",
@@ -44,46 +44,6 @@ export function aidatAylari(odemeler: { ay: string }[]): string[] {
     ay = sonrakiAy(ay);
   }
   return aylar;
-}
-
-// Bir ay için her öğrencinin aidat durumunu ödemelerden hesaplar. Ay listesine
-// o ay ödeme yapan öğrenciler ile kayıt ayı o aya kadar olan aktif öğrenciler girer.
-export function aylikAidatlar(
-  ogrenciler: Ogrenci[],
-  odemeler: AidatOdemesi[],
-  ay: string
-): AylikAidat[] {
-  const buAy = ayAnahtari();
-  const sonuc: AylikAidat[] = [];
-
-  for (const ogrenci of ogrenciler) {
-    const ogrenciOdemeleri = odemeler.filter(
-      (o) => o.ogrenciId === ogrenci.id && o.ay === ay
-    );
-    const kayitliMi =
-      ogrenci.durum === "aktif" && ogrenci.kayitTarihi.slice(0, 7) <= ay;
-    if (!kayitliMi && ogrenciOdemeleri.length === 0) continue;
-
-    const odenen = ogrenciOdemeleri.reduce((t, o) => t + o.tutar, 0);
-    const beklenen = ogrenci.aidatTutari;
-    let durum: AidatDurumu;
-    if (odenen >= beklenen) durum = "ödendi";
-    else if (odenen > 0) durum = "kısmi";
-    else if (ay < buAy) durum = "gecikmiş";
-    else durum = "ödenmedi";
-
-    sonuc.push({
-      ogrenciId: ogrenci.id,
-      ay,
-      beklenen,
-      odenen,
-      kalan: Math.max(0, beklenen - odenen),
-      durum,
-      odemeler: ogrenciOdemeleri,
-    });
-  }
-
-  return sonuc;
 }
 
 export const DURUM_ETIKETI: Record<AidatDurumu, string> = {

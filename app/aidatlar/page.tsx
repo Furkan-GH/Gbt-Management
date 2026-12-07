@@ -1,17 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useAppData } from "@/lib/store";
-import {
-  aidatAylari,
-  ayAnahtari,
-  ayEtiketi,
-  aylikAidatlar,
-  bugun,
-  DURUM_ETIKETI,
-  DURUM_RENGI,
-} from "@/lib/aidat";
+import { bugun, DURUM_ETIKETI, DURUM_RENGI } from "@/lib/aidat";
+import { DERS_GRUPLARI, DONEM_DERS_SAYISI, donemAidatlari, tarihEtiketi } from "@/lib/donem";
 import Badge from "@/components/Badge";
 import Modal from "@/components/Modal";
 import { Field, inputCls, primaryBtn, secondaryBtn } from "@/components/form";
@@ -19,16 +13,20 @@ import { Field, inputCls, primaryBtn, secondaryBtn } from "@/components/form";
 const tl = (n: number) => `${n.toLocaleString("tr-TR")} ₺`;
 
 export default function AidatlarSayfasi() {
-  const { aidatOdemeleri, ogrenciler, siniflar, aidatOdemesiEkle, aidatOdemesiSil } =
+  const { donemler, aidatOdemeleri, ogrenciler, aidatOdemesiEkle, aidatOdemesiSil } =
     useAppData();
 
-  const aylar = useMemo(() => aidatAylari(aidatOdemeleri), [aidatOdemeleri]);
-  const [seciliAy, setSeciliAy] = useState(ayAnahtari);
-  const ayIndex = aylar.indexOf(seciliAy);
+  // Seçilmemişse aktif (en son başlayan) dönem gösterilir.
+  const [seciliDonemId, setSeciliDonemId] = useState<string | null>(null);
+  const donemIndex = Math.max(
+    0,
+    seciliDonemId ? donemler.findIndex((d) => d.id === seciliDonemId) : donemler.length - 1
+  );
+  const donem = donemler[donemIndex] ?? null;
 
   const satirlar = useMemo(
-    () => aylikAidatlar(ogrenciler, aidatOdemeleri, seciliAy),
-    [ogrenciler, aidatOdemeleri, seciliAy]
+    () => (donem ? donemAidatlari(ogrenciler, aidatOdemeleri, donem, donemler) : []),
+    [ogrenciler, aidatOdemeleri, donem, donemler]
   );
 
   const [acikOgrenciId, setAcikOgrenciId] = useState<string | null>(null);
@@ -42,10 +40,10 @@ export default function AidatlarSayfasi() {
   }
 
   function odemeKaydet() {
-    if (!acikOgrenciId || form.tutar <= 0 || !form.odemeTarihi) return;
+    if (!donem || !acikOgrenciId || form.tutar <= 0 || !form.odemeTarihi) return;
     aidatOdemesiEkle({
       ogrenciId: acikOgrenciId,
-      ay: seciliAy,
+      donemId: donem.id,
       tutar: form.tutar,
       odemeTarihi: form.odemeTarihi,
       not: form.not.trim() || null,
@@ -57,27 +55,43 @@ export default function AidatlarSayfasi() {
   const bekleyenTutar = satirlar.reduce((t, s) => t + s.kalan, 0);
   const odeyenSayisi = satirlar.filter((s) => s.durum === "ödendi").length;
 
+  if (!donem) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-white p-8 text-center">
+        <p className="text-sm text-slate-500">Henüz kayıt dönemi başlatılmadı.</p>
+        <Link href="/" className={primaryBtn}>
+          Panelden dönem başlat
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-5">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Aidatlar</h1>
-        <p className="text-sm text-slate-500">Aylık aidat ve ödeme takibi</p>
+        <p className="text-sm text-slate-500">
+          {DONEM_DERS_SAYISI} derslik dönem aidatı ve ödeme takibi
+        </p>
       </div>
 
       <div className="flex items-center justify-center gap-4">
         <button
-          onClick={() => setSeciliAy(aylar[ayIndex - 1])}
-          disabled={ayIndex <= 0}
+          onClick={() => setSeciliDonemId(donemler[donemIndex - 1].id)}
+          disabled={donemIndex <= 0}
           className="rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <span className="min-w-[160px] text-center text-sm font-semibold text-slate-900">
-          {ayEtiketi(seciliAy)}
-        </span>
+        <div className="min-w-[180px] text-center">
+          <p className="text-sm font-semibold text-slate-900">{tarihEtiketi(donem.baslangic)}</p>
+          <p className="text-xs text-slate-500">
+            {donemIndex === donemler.length - 1 ? "Aktif dönem" : "Geçmiş dönem"}
+          </p>
+        </div>
         <button
-          onClick={() => setSeciliAy(aylar[ayIndex + 1])}
-          disabled={ayIndex < 0 || ayIndex >= aylar.length - 1}
+          onClick={() => setSeciliDonemId(donemler[donemIndex + 1].id)}
+          disabled={donemIndex >= donemler.length - 1}
           className="rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
         >
           <ChevronRight className="h-4 w-4" />
@@ -103,11 +117,10 @@ export default function AidatlarSayfasi() {
 
       <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
         {satirlar.length === 0 && (
-          <p className="p-6 text-center text-sm text-slate-400">Bu ay için aidat kaydı yok.</p>
+          <p className="p-6 text-center text-sm text-slate-400">Bu dönem için aidat kaydı yok.</p>
         )}
         {satirlar.map((satir) => {
           const ogrenci = ogrenciler.find((o) => o.id === satir.ogrenciId);
-          const sinif = siniflar.find((s) => s.id === ogrenci?.sinifId);
           return (
             <div
               key={satir.ogrenciId}
@@ -117,7 +130,18 @@ export default function AidatlarSayfasi() {
                 <p className="text-sm font-medium text-slate-900">
                   {ogrenci?.adSoyad ?? "Bilinmiyor"}
                 </p>
-                <p className="text-xs text-slate-500">{sinif?.ad ?? "Sınıfsız"}</p>
+                <p className="text-xs text-slate-500">
+                  {ogrenci?.dersGrubu ? (
+                    <>
+                      {DERS_GRUPLARI[ogrenci.dersGrubu].ad}
+                      {ogrenci.haftalikGun === 1 && ` (sadece ${ogrenci.tekGun})`}
+                      {" · "}
+                      {satir.islenenDers}/{satir.dersSayisi} ders işlendi
+                    </>
+                  ) : (
+                    <span className="text-amber-600">Ders grubu seçilmemiş · tam aidat</span>
+                  )}
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -139,11 +163,16 @@ export default function AidatlarSayfasi() {
 
       {acikSatir && (
         <Modal
-          title={`${acikOgrenci?.adSoyad ?? "Öğrenci"} · ${ayEtiketi(seciliAy)}`}
+          title={`${acikOgrenci?.adSoyad ?? "Öğrenci"} · ${tarihEtiketi(donem.baslangic)} dönemi`}
           onClose={() => setAcikOgrenciId(null)}
         >
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
+              <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
+                {acikSatir.elle
+                  ? `Aidat elle girilmiş: ${tl(acikSatir.beklenen)}`
+                  : `${tl(donem.ucret)} × ${acikSatir.dersSayisi}/${DONEM_DERS_SAYISI} ders = ${tl(acikSatir.beklenen)}`}
+              </p>
               <p className="text-sm text-slate-600">
                 Ödenen {tl(acikSatir.odenen)}, kalan{" "}
                 <span className="font-medium text-slate-900">{tl(acikSatir.kalan)}</span>
